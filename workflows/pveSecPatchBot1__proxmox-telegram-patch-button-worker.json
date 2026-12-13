@@ -1,0 +1,505 @@
+{
+  "updatedAt": "2026-12-13T22:37:58.957Z",
+  "createdAt": "2026-12-13T22:37:58.957Z",
+  "id": "pveSecPatchBot1",
+  "name": "Proxmox Telegram Patch Button Worker",
+  "description": null,
+  "active": true,
+  "isArchived": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 🛠 Receptor de Botones de Parcheo CVE en Telegram (Sin abrir puertos)\n* Escucha clics en los botones `🛠 Parchear lxc-...` / `vm-...` del reporte semanal mediante `getUpdates` saliente cada 15 s.\n* Verifica que el clic provenga **exclusivamente** de tu `allowed_user_id`.\n* Usa la clave SSH restringida `Proxmox SSH Security Patcher (Guests Only)` que ejecuta `/usr/local/sbin/pve-security-patch.py` (`apt-get install --only-upgrade -y` solo sobre paquetes con CVEs/seguridad, excluyendo siempre `pve-host`).\n* Configurado con `saveDataSuccessExecution: none` para no llenar el historial con sondeos vacíos.",
+        "height": 210,
+        "width": 1080,
+        "color": 5
+      },
+      "id": "p2a00001-0000-4000-8000-000000000001",
+      "name": "Guía Receptor Botones",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "seconds",
+              "secondsInterval": 15
+            }
+          ]
+        }
+      },
+      "id": "p2a00001-0000-4000-8000-000000000002",
+      "name": "Polling Botones Telegram (15s)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        20,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "p-cfg-1",
+              "name": "telegram_bot_token",
+              "value": "__REDACTED__",
+              "type": "string"
+            },
+            {
+              "id": "p-cfg-2",
+              "name": "allowed_user_id",
+              "value": "1021585087",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "p2a00001-0000-4000-8000-000000000003",
+      "name": "1. Ajustes Bot Telegram",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        240,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.telegram.org/bot{{ $json.telegram_bot_token }}/getUpdates?timeout=0&limit=10&allowed_updates=%5B%22callback_query%22%5D",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "p2a00001-0000-4000-8000-000000000004",
+      "name": "2. Leer Clics Pendientes (getUpdates)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        460,
+        320
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "const settings = $('1. Ajustes Bot Telegram').first().json;\nconst botToken = String(settings.telegram_bot_token || '').trim();\nconst allowedUser = String(settings.allowed_user_id || '').trim();\nconst body = $input.first().json || {};\nconst updates = Array.isArray(body.result) ? body.result : [];\n\nif (!botToken || updates.length === 0) {\n  return [];\n}\n\nconst maxUpdateId = Math.max(...updates.map(u => u.update_id || 0));\nconst ackOffset = maxUpdateId + 1;\n\nfor (const u of updates) {\n  const curAck = (u.update_id || 0) + 1;\n  const cb = u.callback_query;\n  if (!cb || !cb.data) continue;\n  const data = String(cb.data);\n  if (!data.startsWith('pvepatch:') && !data.startsWith('noop:')) continue;\n\n  const fromId = String((cb.from || {}).id || '');\n  const chatId = String(((cb.message || {}).chat || {}).id || fromId);\n  const msgId = (cb.message || {}).message_id || null;\n\n  if (allowedUser && fromId !== allowedUser) {\n    return [{\n      json: {\n        action_type: 'unauthorized',\n        ack_offset: curAck,\n        bot_token: botToken,\n        callback_query_id: cb.id,\n        toast_text: '⛔ No autorizado para ejecutar parches.'\n      }\n    }];\n  }\n\n  if (data.startsWith('noop:')) {\n    return [{\n      json: {\n        action_type: 'noop',\n        ack_offset: curAck,\n        bot_token: botToken,\n        callback_query_id: cb.id,\n        toast_text: 'ℹ️ Este botón ya fue ejecutado.'\n      }\n    }];\n  }\n\n  const target = data.slice('pvepatch:'.length).trim();\n  if (!/^(all|lxc-\\d{1,5}|vm-\\d{1,5})$/.test(target)) {\n    continue;\n  }\n\n  // Build updated inline_keyboard marking the clicked button as launched\n  let updatedMarkup = null;\n  const origKb = (((cb.message || {}).reply_markup || {}).inline_keyboard);\n  if (Array.isArray(origKb)) {\n    const newKb = origKb.map(row => row.map(btn => {\n      const bData = String(btn.callback_data || '');\n      if (target === 'all' && bData.startsWith('pvepatch:')) {\n        return {\n          text: btn.text.replace(/^(🛠|🚀)\\s*/, '✅ '),\n          callback_data: 'noop:all'\n        };\n      }\n      if (bData === `pvepatch:${target}`) {\n        return {\n          text: btn.text.replace(/^🛠\\s*/, '✅ '),\n          callback_data: `noop:${target}`\n        };\n      }\n      return btn;\n    }));\n    updatedMarkup = { inline_keyboard: newKb };\n  }\n\n  return [{\n    json: {\n      action_type: 'patch',\n      target,\n      ssh_command: `patch ${target}`,\n      ack_offset: curAck,\n      bot_token: botToken,\n      chat_id: chatId,\n      origin_message_id: msgId,\n      callback_query_id: cb.id,\n      updated_reply_markup: updatedMarkup,\n      toast_text: `⏳ Aplicando parches CVE en ${target}...`\n    }\n  }];\n}\n\n// Only non-matching updates in queue: commit max offset\nreturn [{\n  json: {\n    action_type: 'ack_only',\n    ack_offset: ackOffset,\n    bot_token: botToken\n  }\n}];"
+      },
+      "id": "p2a00001-0000-4000-8000-000000000005",
+      "name": "3. Filtrar Clics Válidos",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        680,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "method": "GET",
+        "url": "=https://api.telegram.org/bot{{ $json.bot_token }}/getUpdates?offset={{ $json.ack_offset }}&limit=1&timeout=0",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "p2a00001-0000-4000-8000-000000000006",
+      "name": "4. Confirmar Offset Telegram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        900,
+        320
+      ],
+      "executeOnce": true,
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "jsCode": "return $('3. Filtrar Clics Válidos').all().filter(i => i.json.action_type !== 'ack_only');"
+      },
+      "id": "p2a00001-0000-4000-8000-000000000007",
+      "name": "5. Recuperar Acciones",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1120,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-patch-1",
+              "leftValue": "={{ $json.action_type }}",
+              "rightValue": "patch",
+              "operator": {
+                "type": "string",
+                "operation": "equals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "p2a00001-0000-4000-8000-000000000008",
+      "name": "6. ¿Es Acción de Parcheo?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1340,
+        320
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $json.bot_token }}/answerCallbackQuery",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ callback_query_id: $json.callback_query_id, text: $json.toast_text, show_alert: false }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "p2a00001-0000-4000-8000-000000000009",
+      "name": "7a. Responder Toast al Botón",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1580,
+        220
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $('6. ¿Es Acción de Parcheo?').first(0).json.bot_token }}/editMessageReplyMarkup",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $('6. ¿Es Acción de Parcheo?').first(0).json.chat_id, message_id: $('6. ¿Es Acción de Parcheo?').first(0).json.origin_message_id, reply_markup: $('6. ¿Es Acción de Parcheo?').first(0).json.updated_reply_markup }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "p2a00001-0000-4000-8000-000000000010",
+      "name": "7b. Marcar Botón Pulsado",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1800,
+        220
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $('6. ¿Es Acción de Parcheo?').first(0).json.bot_token }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $('6. ¿Es Acción de Parcheo?').first(0).json.chat_id, reply_to_message_id: $('6. ¿Es Acción de Parcheo?').first(0).json.origin_message_id, text: '⏳ <b>Aplicando parches de seguridad/CVEs en <code>' + $('6. ¿Es Acción de Parcheo?').first(0).json.target + '</code>...</b>\\n<i>Ejecutando apt-get install --only-upgrade de forma segura.</i>', parse_mode: 'HTML' }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "p2a00001-0000-4000-8000-000000000011",
+      "name": "7c. Avisar Inicio en Chat",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2020,
+        220
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "authentication": "privateKey",
+        "resource": "command",
+        "operation": "execute",
+        "command": "={{ $('6. ¿Es Acción de Parcheo?').first(0).json.ssh_command }}",
+        "cwd": "/"
+      },
+      "id": "p2a00001-0000-4000-8000-000000000012",
+      "name": "8. SSH Proxmox: Ejecutar Parcheo",
+      "type": "n8n-nodes-base.ssh",
+      "typeVersion": 1,
+      "position": [
+        2240,
+        220
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "sshPrivateKey": {
+          "id": "pveSshPatchCred1",
+          "name": "Proxmox SSH Security Patcher (Guests Only)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const click = $('6. ¿Es Acción de Parcheo?').first(0).json;\nconst progressMsg = $('7c. Avisar Inicio en Chat').first(0).json || {};\nconst progressMsgId = (progressMsg.result || {}).message_id || null;\nconst sshOut = $input.first().json || {};\nconst raw = sshOut.stdout || '';\n\nfunction esc(s) {\n  return String(s ?? '')\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;');\n}\n\nlet parsed = null;\nconst idx = raw.indexOf('{');\nif (idx !== -1) {\n  try {\n    parsed = JSON.parse(raw.slice(idx));\n  } catch (e) {\n    parsed = null;\n  }\n}\n\nconst lines = [];\nif (!parsed) {\n  lines.push(`❌ <b>Error al procesar salida de parcheo (${esc(click.target)})</b>`);\n  lines.push(`<code>${esc((sshOut.stderr || raw || 'Sin salida').slice(0, 500))}</code>`);\n} else if (!parsed.ok && parsed.error) {\n  lines.push(`❌ <b>No se pudo parchear ${esc(click.target)}:</b> ${esc(parsed.error)}`);\n} else {\n  const icon = parsed.ok ? '✅' : '⚠️';\n  const titleTarget = click.target === 'all' ? 'todas las LXC/VMs' : click.target;\n  lines.push(`${icon} <b>Resultado de parcheo CVE (${esc(titleTarget)})</b>`);\n\n  for (const r of (parsed.results || [])) {\n    if (r.status === 'up_to_date') {\n      lines.push(`\\n🟢 <b>${esc(r.machine_id)} (${esc(r.name)})</b>: ya estaba al día (0 parches CVE pendientes).`);\n    } else if (r.status === 'patched') {\n      const srcs = (r.source_packages || []).slice(0, 12).join(', ');\n      lines.push(`\\n✅ <b>${esc(r.machine_id)} (${esc(r.name)})</b>: <b>${r.upgraded_count}</b> paquetes actualizados (<b>${r.cves_addressed_count}</b> CVEs mitigados)`);\n      if (srcs) lines.push(`• Paquetes fuente: <code>${esc(srcs)}</code>`);\n      if ((r.skipped_protected || []).length > 0) {\n        lines.push(`• 🛡 Excluidos por protección n8n/Docker: <code>${esc(r.skipped_protected.join(', '))}</code>`);\n      }\n      lines.push(`• Seguridad restante: <b>${r.remaining_security_repo_updates}</b> | Reinicio requerido: ${r.reboot_required ? '⚠️ <b>Sí</b>' : '<b>No</b>'}`);\n    } else {\n      lines.push(`\\n❌ <b>${esc(r.machine_id)} (${esc(r.name)})</b>: fallo en apt (código ${esc(r.apt_exit_code)})`);\n      if (r.error) lines.push(`<code>${esc(String(r.error).slice(0, 300))}</code>`);\n    }\n  }\n}\n\nreturn [{\n  json: {\n    bot_token: click.bot_token,\n    chat_id: click.chat_id,\n    progress_message_id: progressMsgId,\n    final_html: lines.join('\\n').slice(0, 3950)\n  }\n}];"
+      },
+      "id": "p2a00001-0000-4000-8000-000000000013",
+      "name": "9. Formatear Resultado apt-get",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2460,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $json.bot_token }}/editMessageText",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $json.chat_id, message_id: $json.progress_message_id, text: $json.final_html, parse_mode: 'HTML', disable_web_page_preview: true }) }}",
+        "options": {
+          "timeout": 15000
+        }
+      },
+      "id": "p2a00001-0000-4000-8000-000000000014",
+      "name": "10. Publicar Resultado Final",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2680,
+        220
+      ],
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $json.bot_token }}/answerCallbackQuery",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ callback_query_id: $json.callback_query_id, text: $json.toast_text, show_alert: true }) }}",
+        "options": {
+          "timeout": 10000
+        }
+      },
+      "id": "p2a00001-0000-4000-8000-000000000015",
+      "name": "7d. Responder Clic Ignorado/Bloqueado",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1580,
+        440
+      ],
+      "onError": "continueRegularOutput"
+    }
+  ],
+  "connections": {
+    "Polling Botones Telegram (15s)": {
+      "main": [
+        [
+          {
+            "node": "1. Ajustes Bot Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1. Ajustes Bot Telegram": {
+      "main": [
+        [
+          {
+            "node": "2. Leer Clics Pendientes (getUpdates)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. Leer Clics Pendientes (getUpdates)": {
+      "main": [
+        [
+          {
+            "node": "3. Filtrar Clics Válidos",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3. Filtrar Clics Válidos": {
+      "main": [
+        [
+          {
+            "node": "4. Confirmar Offset Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4. Confirmar Offset Telegram": {
+      "main": [
+        [
+          {
+            "node": "5. Recuperar Acciones",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "5. Recuperar Acciones": {
+      "main": [
+        [
+          {
+            "node": "6. ¿Es Acción de Parcheo?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6. ¿Es Acción de Parcheo?": {
+      "main": [
+        [
+          {
+            "node": "7a. Responder Toast al Botón",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "7d. Responder Clic Ignorado/Bloqueado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "7a. Responder Toast al Botón": {
+      "main": [
+        [
+          {
+            "node": "7b. Marcar Botón Pulsado",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "7b. Marcar Botón Pulsado": {
+      "main": [
+        [
+          {
+            "node": "7c. Avisar Inicio en Chat",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "7c. Avisar Inicio en Chat": {
+      "main": [
+        [
+          {
+            "node": "8. SSH Proxmox: Ejecutar Parcheo",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "8. SSH Proxmox: Ejecutar Parcheo": {
+      "main": [
+        [
+          {
+            "node": "9. Formatear Resultado apt-get",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "9. Formatear Resultado apt-get": {
+      "main": [
+        [
+          {
+            "node": "10. Publicar Resultado Final",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "timezone": "Europe/Madrid",
+    "saveDataSuccessExecution": "none",
+    "saveDataErrorExecution": "all",
+    "saveManualExecutions": true
+  },
+  "staticData": {
+    "node:Polling Botones Telegram (15s)": {
+      "recurrenceRules": [
+        null
+      ],
+      "recurrenceRuleSignatures": [
+        null
+      ]
+    }
+  },
+  "meta": null,
+  "nodeGroups": [],
+  "pinData": null,
+  "versionId": "8ec114f3-d433-4b9b-a6c3-4cd98c4ee3ed",
+  "activeVersionId": "8ec114f3-d433-4b9b-a6c3-4cd98c4ee3ed",
+  "versionCounter": 1,
+  "triggerCount": 1,
+  "sourceWorkflowId": null,
+  "tags": [],
+  "shared": [
+    {
+      "updatedAt": "2026-12-13T22:37:58.961Z",
+      "createdAt": "2026-12-13T22:37:58.961Z",
+      "role": "workflow:owner",
+      "workflowId": "pveSecPatchBot1",
+      "projectId": "0DN1OMQINAB8sqfs",
+      "project": {
+        "updatedAt": "2026-11-11T20:08:37.309Z",
+        "createdAt": "2026-11-11T19:55:18.060Z",
+        "id": "0DN1OMQINAB8sqfs",
+        "name": "Jorge Peña <cotarelo2@hotmail.com>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "customTelemetryTags": [],
+        "creatorId": "96c57703-ac60-4580-a64c-2f764ec24334"
+      }
+    }
+  ],
+  "versionMetadata": {
+    "name": null,
+    "description": null
+  }
+}

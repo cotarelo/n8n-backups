@@ -1,0 +1,922 @@
+{
+  "updatedAt": "2026-12-02T23:13:52.924Z",
+  "createdAt": "2026-11-18T00:11:54.486Z",
+  "id": "i1fqbCm88c8hKwNr",
+  "name": "Proxmox & Ops Hybrid AI Triage (HITL)",
+  "description": null,
+  "active": true,
+  "isArchived": false,
+  "nodes": [
+    {
+      "parameters": {
+        "content": "## 🛠️ Triage Real de Errores Proxmox + IA Local (Ollama) + Telegram Semanal\n1. **Captura Real (7 días + Webhook)**: Cada semana (`Programación Semanal`) conecta por SSH restringido (`Proxmox SSH Read-Only Audit`) y ejecuta `/usr/local/sbin/pve-ops-events-collect.py` (tareas Proxmox fallidas, SMART/NVMe, LVM-thin, backups `vzdump`, servicios `systemd --failed`, OOM/kernel, Docker y `journalctl -p emerg..err` en `pve`, LXCs y VMs). También acepta alertas en vivo en `POST /webhook/ops-triage`.\n2. **Pre-filtro Determinista (0 Tokens)**: Descarta `heartbeats` rutinarios antes de invocar al LLM.\n3. **Triage SRE con Ollama (`qwen3:30b-a3b`)**: Clasifica severidad (`critical` / `warning` / `digest`), causa raíz y comando sugerido usando `Ollama Local Bearer (LXC 101)`.\n4. **Telegram + HITL**: Envía el informe al mismo bot de Telegram y, si hay algún incidente `CRITICAL` con `enable_hitl_approval=true`, adjunta el enlace de aprobación humana.",
+        "height": 250,
+        "width": 1360,
+        "color": 4
+      },
+      "id": "135625c1-ab8a-4ffa-b9da-727f52e87d57",
+      "name": "Guía del Workflow",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        0,
+        0
+      ]
+    },
+    {
+      "parameters": {},
+      "id": "447f08d8-c654-40ec-adc7-19bbc7e7bc16",
+      "name": "Ejecución Manual (Test)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        20,
+        300
+      ]
+    },
+    {
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "weeks",
+              "weeksInterval": 1,
+              "triggerAtDay": [
+                0
+              ],
+              "triggerAtHour": 9,
+              "triggerAtMinute": 0
+            }
+          ]
+        }
+      },
+      "id": "c2b00001-0000-4000-8000-000000000001",
+      "name": "Programación Semanal (Dom 09:00)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        20,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "httpMethod": "POST",
+        "path": "ops-triage",
+        "options": {}
+      },
+      "id": "910d7bf2-f057-4b28-98a8-b6a37e6144a1",
+      "name": "Proxmox or Nod Webhook",
+      "type": "n8n-nodes-base.webhook",
+      "typeVersion": 2,
+      "position": [
+        20,
+        660
+      ],
+      "webhookId": "8f91c2a0-4d3b-4c1a-9e21-77a1b2c3d4e5"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "ops-cfg-1",
+              "name": "ollama_model",
+              "value": "qwen3:30b-a3b",
+              "type": "string"
+            },
+            {
+              "id": "ops-cfg-2",
+              "name": "ollama_url",
+              "value": "http://192.168.31.111:11434/api/chat",
+              "type": "string"
+            },
+            {
+              "id": "ops-cfg-3",
+              "name": "telegram_bot_token",
+              "value": "__REDACTED__",
+              "type": "string"
+            },
+            {
+              "id": "ops-cfg-4",
+              "name": "telegram_chat_id",
+              "value": "1021585087",
+              "type": "string"
+            },
+            {
+              "id": "ops-cfg-5",
+              "name": "only_notify_on_issues",
+              "value": false,
+              "type": "boolean"
+            },
+            {
+              "id": "ops-cfg-6",
+              "name": "enable_hitl_approval",
+              "value": true,
+              "type": "boolean"
+            },
+            {
+              "id": "ops-cfg-7",
+              "name": "n8n_base_url",
+              "value": "http://192.168.31.100:5678",
+              "type": "string"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      },
+      "id": "c2b00001-0000-4000-8000-000000000002",
+      "name": "1. Ajustes (Telegram & Modelo)",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        280,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-wh-1",
+              "leftValue": "={{ $json.headers !== undefined || $json.webhookUrl !== undefined }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c2b00001-0000-4000-8000-000000000003",
+      "name": "2. ¿Entrada por Webhook?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        520,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const item = $input.first().json;\nconst body = item.body ?? item;\nconst nowIso = new Date().toISOString();\nconst evType = body.event_type ?? 'alert';\n\nreturn [\n  {\n    json: {\n      event_id: body.event_id ?? `wh-${Date.now()}`,\n      event_type: evType,\n      source: body.source ?? 'proxmox-webhook',\n      host: body.host ?? 'pve',\n      title: body.title ?? body.subject ?? 'Alerta entrante por Webhook',\n      raw_message: body.raw_message ?? body.message ?? JSON.stringify(body),\n      cluster_meta: {\n        collected_at: nowIso,\n        proxmox_host: body.host ?? 'pve',\n        lookback_days: 7,\n        machines_probed_count: 1,\n        machines_probed: [],\n        actionable_events_count: evType === 'heartbeat' ? 0 : 1,\n        trigger_source: 'realtime_webhook'\n      }\n    }\n  }\n];"
+      },
+      "id": "9a148a01-7492-4042-b198-db424bd2610e",
+      "name": "2B. Normalizar Evento Webhook",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        780,
+        620
+      ]
+    },
+    {
+      "parameters": {
+        "authentication": "privateKey",
+        "resource": "command",
+        "operation": "execute",
+        "command": "/usr/local/sbin/pve-ops-events-collect.py",
+        "cwd": "/"
+      },
+      "id": "c2b00001-0000-4000-8000-000000000004",
+      "name": "2A. SSH Proxmox: Recolectar Errores Reales (7d)",
+      "type": "n8n-nodes-base.ssh",
+      "typeVersion": 1,
+      "position": [
+        780,
+        360
+      ],
+      "credentials": {
+        "sshPrivateKey": {
+          "id": "pveSshAuditCred1",
+          "name": "Proxmox SSH Read-Only Audit"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const rawStdout = $input.first().json.stdout || '';\nconst startIdx = rawStdout.indexOf('{');\nif (startIdx === -1) {\n  throw new Error('No se recibió JSON válido desde pve-ops-events-collect.py: ' + rawStdout.slice(0, 300));\n}\nconst payload = JSON.parse(rawStdout.slice(startIdx));\nconst events = Array.isArray(payload.events) ? payload.events : [];\n\nconst clusterMeta = {\n  collected_at: payload.collected_at,\n  proxmox_host: payload.proxmox_host || 'pve',\n  lookback_days: payload.lookback_days || 7,\n  machines_probed_count: (payload.machines_probed || []).length,\n  machines_probed: payload.machines_probed || [],\n  actionable_events_count: payload.actionable_events_count || 0,\n  trigger_source: 'weekly_ssh_scan'\n};\n\nreturn events.map(ev => ({\n  json: {\n    ...ev,\n    cluster_meta: clusterMeta\n  }\n}));"
+      },
+      "id": "8856e861-f4f1-4b6b-b0ec-e710a69e2e26",
+      "name": "3. Extraer Eventos Reales Proxmox",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1020,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "33333333-3333-4333-8333-333333333301",
+              "leftValue": "={{ $json.event_type }}",
+              "rightValue": "heartbeat",
+              "operator": {
+                "type": "string",
+                "operation": "notEquals"
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "418c53b7-749a-4698-90b6-5a517e0cb78e",
+      "name": "4. Filtrar Heartbeats Rutinarios",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1260,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "return $input.all().map(item => ({\n  json: {\n    event_id: item.json.event_id,\n    disposition: 'dropped_deterministically',\n    tokens_used: 0,\n    reason: 'Heartbeat rutinario filtrado antes de llamar a Ollama',\n    title: item.json.title,\n    raw_message: item.json.raw_message,\n    cluster_meta: item.json.cluster_meta || { actionable_events_count: 0 }\n  }\n}));"
+      },
+      "id": "f61bfda5-c99e-40ad-8ae4-12a08aa25bfa",
+      "name": "4B. Descartar Heartbeat (0 Tokens)",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        660
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-clean-week-1",
+              "leftValue": "={{ ($json.cluster_meta || {}).actionable_events_count === 0 }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c2b00001-0000-4000-8000-000000000005",
+      "name": "4C. ¿Semana 100% Limpia?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1740,
+        660
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const settings = $('1. Ajustes (Telegram & Modelo)').first().json;\n\nconst schema = {\n  type: 'object',\n  properties: {\n    severity: { type: 'string', enum: ['critical', 'warning', 'digest'] },\n    category: {\n      type: 'string',\n      enum: ['proxmox-task', 'storage-disk', 'backup', 'systemd-service', 'kernel-oom', 'docker', 'journal-error', 'general']\n    },\n    is_real_problem: { type: 'boolean' },\n    summary: { type: 'string' },\n    root_cause: { type: 'string' },\n    proposed_command: { type: 'string' }\n  },\n  required: ['severity', 'category', 'is_real_problem', 'summary', 'root_cause', 'proposed_command']\n};\n\nconst systemPrompt = [\n  'Eres un ingeniero SRE senior encargado del triage operativo de un servidor Proxmox VE y sus contenedores LXC / VMs.',\n  'Clasifica cada evento real usando estrictamente el esquema JSON:',\n  '- Usa severity=\"critical\" SOLO para caídas activas de máquinas con onboot=1, servicios systemd críticos caídos, OOM-killer, errores SMART/I/O de disco físico, thin-pool/disco >=90% o contenedores Docker caídos/OOM.',\n  '- Usa severity=\"warning\" para ausencias de copias de seguridad (vzdump), discos entre 75% y 89%, tareas Proxmox fallidas o errores recurrentes importantes de demonios.',\n  '- Usa severity=\"digest\" (y is_real_problem=false si es ruido benigno) para avisos menores puntuales de logs que no afectan a la disponibilidad (por ejemplo un aviso aislado de inotify en pveproxy o desconexiones normales al reiniciar un contenedor).',\n  '- Escribe `summary` (1 frase clara), `root_cause` y un `proposed_command` seguro de diagnóstico o remediación en español conciso.',\n  '- Responde EXCLUSIVAMENTE en JSON válido. /no_think'\n].join('\\n');\n\nreturn $input.all().map(item => {\n  const ev = item.json;\n  const userPrompt = JSON.stringify({\n    event_id: ev.event_id,\n    event_type: ev.event_type,\n    source: ev.source,\n    host: ev.host,\n    title: ev.title,\n    details: ev.raw_message\n  });\n\n  return {\n    json: {\n      ...ev,\n      ollama_request_body: {\n        model: settings.ollama_model || 'qwen3:30b-a3b',\n        stream: false,\n        think: false,\n        format: schema,\n        options: {\n          temperature: 0.1,\n          num_predict: 500\n        },\n        messages: [\n          { role: 'system', content: systemPrompt },\n          { role: 'user', content: userPrompt }\n        ]\n      }\n    }\n  };\n});"
+      },
+      "id": "c2b00001-0000-4000-8000-000000000006",
+      "name": "5. Preparar Prompt Triage SRE",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1500,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "batchSize": 1,
+        "options": {}
+      },
+      "id": "c2b00001-0000-4000-8000-000000000007",
+      "name": "6. Loop Evento por Evento",
+      "type": "n8n-nodes-base.splitInBatches",
+      "typeVersion": 3,
+      "position": [
+        1740,
+        360
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "={{ $('1. Ajustes (Telegram & Modelo)').first().json.ollama_url }}",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpHeaderAuth",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.ollama_request_body) }}",
+        "options": {
+          "timeout": 1200000
+        }
+      },
+      "id": "c2b00001-0000-4000-8000-000000000008",
+      "name": "7. Analizar Evento con Ollama Local",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2000,
+        480
+      ],
+      "onError": "continueRegularOutput",
+      "credentials": {
+        "httpHeaderAuth": {
+          "id": "ollamaBearerCred",
+          "name": "Ollama Local Bearer (LXC 101)"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const loopItems = $('6. Loop Evento por Evento').all(1);\nconst ev = loopItems[loopItems.length - 1].json;\nconst resp = $input.first().json || {};\n\nlet parsed = null;\ntry {\n  const content = resp.message && resp.message.content ? resp.message.content : '';\n  const idx = content.indexOf('{');\n  if (idx !== -1) {\n    parsed = JSON.parse(content.slice(idx));\n  }\n} catch (e) {\n  parsed = null;\n}\n\nif (!parsed) {\n  parsed = {\n    severity: ev.event_type === 'alert' ? 'warning' : 'digest',\n    category: 'general',\n    is_real_problem: true,\n    summary: ev.title || 'Evento operativo en Proxmox',\n    root_cause: resp.error ? `Aviso Ollama: ${resp.error}` : (ev.raw_message || '').slice(0, 200),\n    proposed_command: 'journalctl -p err -n 50 --no-pager'\n  };\n}\n\nlet sev = String(parsed.severity || 'warning').toLowerCase();\nif (!['critical', 'warning', 'digest'].includes(sev)) sev = 'warning';\n\n// Deterministic guardrails so hard infra failures are never under-classified\nconst src = String(ev.source || '');\nif (['proxmox-ha-watch', 'proxmox-smart'].includes(src)) {\n  sev = 'critical';\n} else if (src === 'proxmox-vzdump' && sev === 'digest') {\n  sev = 'warning';\n} else if (src === 'proxmox-disk-monitor' && sev === 'digest') {\n  sev = 'warning';\n}\n\nconst { ollama_request_body, ...cleanEv } = ev;\nreturn [\n  {\n    json: {\n      ...cleanEv,\n      severity: sev,\n      category: parsed.category || 'general',\n      is_real_problem: Boolean(parsed.is_real_problem),\n      summary: parsed.summary || ev.title,\n      root_cause: parsed.root_cause || 'Ver detalles del log',\n      proposed_command: parsed.proposed_command || 'pvesh get /cluster/resources'\n    }\n  }\n];"
+      },
+      "id": "eac06ad2-dd25-4d82-be52-8d5b42613bc9",
+      "name": "7B. Procesar Triage Ollama",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2240,
+        480
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const items = $input.all().map(i => i.json);\nconst settings = $('1. Ajustes (Telegram & Modelo)').first().json;\n\nfunction esc(s) {\n  return String(s ?? '')\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;');\n}\n\n// Check if this came from the \"100% clean week (0 actionable events)\" shortcut\nconst isCleanShortcut = items.length === 1 && items[0].disposition === 'dropped_deterministically';\nconst triaged = isCleanShortcut ? [] : items;\n\nconst meta = (items[0] && items[0].cluster_meta) ? items[0].cluster_meta : {\n  proxmox_host: 'pve',\n  lookback_days: 7,\n  machines_probed_count: 0,\n  trigger_source: 'weekly_ssh_scan'\n};\n\nconst sevOrder = { critical: 3, warning: 2, digest: 1 };\ntriaged.sort((a, b) => (sevOrder[b.severity] || 0) - (sevOrder[a.severity] || 0));\n\nconst critItems = triaged.filter(x => x.severity === 'critical');\nconst warnItems = triaged.filter(x => x.severity === 'warning');\nconst digestItems = triaged.filter(x => x.severity === 'digest');\n\nlet overall = 'OK';\nif (critItems.length > 0) overall = 'CRITICAL';\nelse if (warnItems.length > 0) overall = 'WARNING';\nelse if (digestItems.length > 0) overall = 'DIGEST';\n\nconst iconFor = (s) => {\n  if (s === 'CRITICAL' || s === 'critical') return '🔴';\n  if (s === 'WARNING' || s === 'warning') return '🟡';\n  if (s === 'DIGEST' || s === 'digest') return '🔵';\n  return '🟢';\n};\n\nconst dateStr = new Date().toISOString().replace('T', ' ').slice(0, 16) + ' UTC';\nconst baseUrl = String(settings.n8n_base_url || 'http://192.168.31.100:5678').replace(/\\/+$/, '');\nconst approvalUrl = `${baseUrl}/form-waiting/${$execution.id}`;\nconst enableHitl = Boolean(settings.enable_hitl_approval) && critItems.length > 0 && ($execution.mode !== 'cli');\n\nconst tgHeader = [\n  `<b>${iconFor(overall)} Triage Errores Proxmox (${esc(meta.proxmox_host)}) — ${meta.lookback_days || 7}d</b>`,\n  `📅 ${esc(dateStr)} | 🤖 <code>${esc(settings.ollama_model)}</code>`,\n  `🖥 Revisadas: <b>${meta.machines_probed_count || 0}</b> | 🔴 Críticos: <b>${critItems.length}</b> | 🟡 Avisos: <b>${warnItems.length}</b> | 🔵 Menores: <b>${digestItems.length}</b>`\n];\n\nif (enableHitl) {\n  tgHeader.push(`🚨 <b>Acción requerida (HITL):</b> <a href=\"${esc(approvalUrl)}\">Aprobar / Rechazar remediación</a>`);\n}\n\nconst tgBlocks = [tgHeader.join('\\n')];\n\nif (triaged.length === 0) {\n  tgBlocks.push('✅ <b>Sin errores operativos ni tareas fallidas en los últimos 7 días.</b>');\n} else {\n  for (const ev of triaged) {\n    const b = [\n      `<b>${iconFor(ev.severity)} [${esc((ev.severity || '').toUpperCase())}] ${esc(ev.host)}</b>`,\n      `• <b>Problema:</b> ${esc(ev.summary)}`,\n      `• <b>Causa:</b> ${esc(ev.root_cause)}`,\n      `• <b>Comando sugerido:</b> <code>${esc(ev.proposed_command)}</code>`\n    ];\n    tgBlocks.push(b.join('\\n'));\n  }\n}\n\n// Pack blocks into <= 3800-char Telegram HTML messages\nconst telegramMessages = [];\nlet currentChunk = '';\nfor (const blk of tgBlocks) {\n  const sep = currentChunk ? '\\n\\n' : '';\n  if ((currentChunk.length + sep.length + blk.length) > 3800 && currentChunk) {\n    telegramMessages.push(currentChunk);\n    currentChunk = blk;\n  } else {\n    currentChunk += sep + blk;\n  }\n}\nif (currentChunk) telegramMessages.push(currentChunk);\n\nconst botToken = String(settings.telegram_bot_token || '').trim();\nconst chatId = String(settings.telegram_chat_id || '').trim();\nconst hasIssues = critItems.length > 0 || warnItems.length > 0;\nconst telegramConfigured = Boolean(botToken && chatId);\nconst shouldSendTelegram = telegramConfigured && (!settings.only_notify_on_issues || hasIssues);\n\nconst critSummary = critItems.map(c => `${c.host}: ${c.summary}`).join(' | ').slice(0, 250);\nconst critCommands = critItems.map(c => c.proposed_command).join(' && ').slice(0, 400);\n\nreturn [\n  {\n    json: {\n      overall_status: overall,\n      checked_at: dateStr,\n      has_issues: hasIssues,\n      has_critical: critItems.length > 0,\n      should_wait_hitl: enableHitl,\n      approval_form_url: approvalUrl,\n      critical_summary: critSummary || 'Sin incidentes críticos',\n      critical_commands: critCommands || 'echo \"Sin comandos críticos\"',\n      counts: {\n        critical: critItems.length,\n        warning: warnItems.length,\n        digest: digestItems.length\n      },\n      telegram_configured: telegramConfigured,\n      should_send_telegram: shouldSendTelegram,\n      telegram_messages: telegramMessages,\n      triaged_events: triaged\n    }\n  }\n];"
+      },
+      "id": "c2b00001-0000-4000-8000-000000000009",
+      "name": "8. Consolidar Triage e Informe Semanal",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2000,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-send-tg-1",
+              "leftValue": "={{ $json.should_send_telegram }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "c2b00001-0000-4000-8000-000000000010",
+      "name": "9. ¿Enviar por Telegram?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        2240,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const report = $input.first().json;\nconst settings = $('1. Ajustes (Telegram & Modelo)').first().json;\nconst botToken = String(settings.telegram_bot_token || '').trim();\nconst chatId = String(settings.telegram_chat_id || '').trim();\n\nreturn (report.telegram_messages || []).map((msg, idx) => ({\n  json: {\n    chunk_index: idx + 1,\n    total_chunks: report.telegram_messages.length,\n    bot_token: botToken,\n    chat_id: chatId,\n    html_text: msg\n  }\n}));"
+      },
+      "id": "c2b00001-0000-4000-8000-000000000011",
+      "name": "10. Preparar Bloques Telegram",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2480,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $json.bot_token }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $json.chat_id, text: $json.html_text, parse_mode: 'HTML', disable_web_page_preview: true }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "c2b00001-0000-4000-8000-000000000012",
+      "name": "11. Enviar Alerta a Telegram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        2720,
+        160
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "// Collapse after Telegram fan-out so HITL wait runs at most once per execution\nconst report = $('8. Consolidar Triage e Informe Semanal').first().json;\nreturn [{ json: report }];"
+      },
+      "id": "c2b00001-0000-4000-8000-000000000013",
+      "name": "12. Evaluar Puerta HITL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        2960,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "33333333-3333-4333-8333-333333333302",
+              "leftValue": "={{ $json.should_wait_hitl }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      },
+      "id": "cd078dfa-2119-4cf3-b708-2a07a671ab97",
+      "name": "13. ¿Requiere Aprobación Humana?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        3200,
+        220
+      ]
+    },
+    {
+      "parameters": {
+        "resume": "form",
+        "formTitle": "={{ 'Aprobar Remediación Proxmox: ' + $json.critical_summary }}",
+        "formDescription": "={{ 'Comandos propuestos: ' + $json.critical_commands }}",
+        "formFields": {
+          "values": [
+            {
+              "fieldLabel": "Decision",
+              "fieldType": "dropdown",
+              "fieldOptions": {
+                "values": [
+                  {
+                    "option": "Approve & Run"
+                  },
+                  {
+                    "option": "Reject / False Positive"
+                  }
+                ]
+              },
+              "requiredField": true
+            },
+            {
+              "fieldLabel": "Operator Notes or Command Override",
+              "fieldType": "textarea"
+            }
+          ]
+        },
+        "options": {
+          "limitWaitTime": {
+            "values": {
+              "resumeAmount": 7,
+              "resumeUnit": "days"
+            }
+          }
+        }
+      },
+      "id": "4a30d4e3-f5a7-4585-9416-49913073f89e",
+      "name": "14. Wait for Human Approval",
+      "type": "n8n-nodes-base.wait",
+      "typeVersion": 1.1,
+      "position": [
+        3440,
+        140
+      ],
+      "webhookId": "9a82d3b1-5e4c-4d2b-8f32-88b2c3d4e5f6"
+    },
+    {
+      "parameters": {
+        "jsCode": "const report = $('8. Consolidar Triage e Informe Semanal').first().json;\nconst settings = $('1. Ajustes (Telegram & Modelo)').first().json;\nconst decision = $input.first().json || {};\nconst approved = decision.Decision === 'Approve & Run';\nconst notes = (decision['Operator Notes or Command Override'] || '').trim();\nconst finalCmd = notes || report.critical_commands;\n\nfunction esc(s) {\n  return String(s ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');\n}\n\nconst text = approved\n  ? [\n      `<b>✅ Remediación HITL Aprobada</b>`,\n      `• <b>Incidente:</b> ${esc(report.critical_summary)}`,\n      `• <b>Runbook validado:</b> <code>${esc(finalCmd)}</code>`\n    ].join('\\n')\n  : [\n      `<b>❌ Remediación HITL Rechazada / Falso Positivo</b>`,\n      `• <b>Incidente:</b> ${esc(report.critical_summary)}`,\n      `• <b>Notas operador:</b> ${esc(notes || 'Sin notas')}`\n    ].join('\\n');\n\nreturn [\n  {\n    json: {\n      approved,\n      bot_token: String(settings.telegram_bot_token || '').trim(),\n      chat_id: String(settings.telegram_chat_id || '').trim(),\n      html_text: text\n    }\n  }\n];"
+      },
+      "id": "fbf01840-c7f7-44e0-b20a-27f749932664",
+      "name": "15. Registrar Decisión HITL",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        3680,
+        140
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $json.bot_token }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $json.chat_id, text: $json.html_text, parse_mode: 'HTML', disable_web_page_preview: true }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      },
+      "id": "c2b00001-0000-4000-8000-000000000014",
+      "name": "16. Confirmar Decisión en Telegram",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        3920,
+        140
+      ]
+    }
+  ],
+  "connections": {
+    "Ejecución Manual (Test)": {
+      "main": [
+        [
+          {
+            "node": "1. Ajustes (Telegram & Modelo)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Proxmox or Nod Webhook": {
+      "main": [
+        [
+          {
+            "node": "1. Ajustes (Telegram & Modelo)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "1. Ajustes (Telegram & Modelo)": {
+      "main": [
+        [
+          {
+            "node": "2. ¿Entrada por Webhook?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2. ¿Entrada por Webhook?": {
+      "main": [
+        [
+          {
+            "node": "2B. Normalizar Evento Webhook",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "2A. SSH Proxmox: Recolectar Errores Reales (7d)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2B. Normalizar Evento Webhook": {
+      "main": [
+        [
+          {
+            "node": "4. Filtrar Heartbeats Rutinarios",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "2A. SSH Proxmox: Recolectar Errores Reales (7d)": {
+      "main": [
+        [
+          {
+            "node": "3. Extraer Eventos Reales Proxmox",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3. Extraer Eventos Reales Proxmox": {
+      "main": [
+        [
+          {
+            "node": "4. Filtrar Heartbeats Rutinarios",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4. Filtrar Heartbeats Rutinarios": {
+      "main": [
+        [
+          {
+            "node": "5. Preparar Prompt Triage SRE",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "4B. Descartar Heartbeat (0 Tokens)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4B. Descartar Heartbeat (0 Tokens)": {
+      "main": [
+        [
+          {
+            "node": "4C. ¿Semana 100% Limpia?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "4C. ¿Semana 100% Limpia?": {
+      "main": [
+        [
+          {
+            "node": "8. Consolidar Triage e Informe Semanal",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "5. Preparar Prompt Triage SRE": {
+      "main": [
+        [
+          {
+            "node": "6. Loop Evento por Evento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "6. Loop Evento por Evento": {
+      "main": [
+        [
+          {
+            "node": "8. Consolidar Triage e Informe Semanal",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "7. Analizar Evento con Ollama Local",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "7. Analizar Evento con Ollama Local": {
+      "main": [
+        [
+          {
+            "node": "7B. Procesar Triage Ollama",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "7B. Procesar Triage Ollama": {
+      "main": [
+        [
+          {
+            "node": "6. Loop Evento por Evento",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "8. Consolidar Triage e Informe Semanal": {
+      "main": [
+        [
+          {
+            "node": "9. ¿Enviar por Telegram?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "9. ¿Enviar por Telegram?": {
+      "main": [
+        [
+          {
+            "node": "10. Preparar Bloques Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "12. Evaluar Puerta HITL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "10. Preparar Bloques Telegram": {
+      "main": [
+        [
+          {
+            "node": "11. Enviar Alerta a Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "11. Enviar Alerta a Telegram": {
+      "main": [
+        [
+          {
+            "node": "12. Evaluar Puerta HITL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "12. Evaluar Puerta HITL": {
+      "main": [
+        [
+          {
+            "node": "13. ¿Requiere Aprobación Humana?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "13. ¿Requiere Aprobación Humana?": {
+      "main": [
+        [
+          {
+            "node": "14. Wait for Human Approval",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        []
+      ]
+    },
+    "14. Wait for Human Approval": {
+      "main": [
+        [
+          {
+            "node": "15. Registrar Decisión HITL",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "15. Registrar Decisión HITL": {
+      "main": [
+        [
+          {
+            "node": "16. Confirmar Decisión en Telegram",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Programación Semanal (Dom 09:00)": {
+      "main": [
+        [
+          {
+            "node": "1. Ajustes (Telegram & Modelo)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate",
+    "availableInMCP": true,
+    "timezone": "Europe/Madrid"
+  },
+  "staticData": {
+    "node:Programación Semanal (08:00)": {
+      "recurrenceRules": [
+        null
+      ],
+      "recurrenceRuleSignatures": [
+        "days:7"
+      ]
+    },
+    "node:Programación Semanal (Dom 09:00)": {
+      "recurrenceRules": [
+        null
+      ],
+      "recurrenceRuleSignatures": [
+        null
+      ]
+    }
+  },
+  "meta": {
+    "templateCredsSetupCompleted": true
+  },
+  "nodeGroups": [],
+  "pinData": {},
+  "versionId": "0854052a-7986-4346-a181-40fc9773dafe",
+  "activeVersionId": "0854052a-7986-4346-a181-40fc9773dafe",
+  "versionCounter": 8,
+  "triggerCount": 2,
+  "sourceWorkflowId": null,
+  "tags": [],
+  "shared": [
+    {
+      "updatedAt": "2026-11-18T00:11:54.488Z",
+      "createdAt": "2026-11-18T00:11:54.488Z",
+      "role": "workflow:owner",
+      "workflowId": "i1fqbCm88c8hKwNr",
+      "projectId": "0DN1OMQINAB8sqfs",
+      "project": {
+        "updatedAt": "2026-11-11T20:08:37.309Z",
+        "createdAt": "2026-11-11T19:55:18.060Z",
+        "id": "0DN1OMQINAB8sqfs",
+        "name": "Jorge Peña <cotarelo2@hotmail.com>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "customTelemetryTags": [],
+        "creatorId": "96c57703-ac60-4580-a64c-2f764ec24334"
+      }
+    }
+  ],
+  "versionMetadata": {
+    "name": null,
+    "description": null
+  }
+}
