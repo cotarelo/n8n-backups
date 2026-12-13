@@ -2,11 +2,14 @@
 """
 Sincroniza y respalda workflows de n8n + scripts de Proxmox hacia Git (con redacción automática de secretos).
 
-Modos de conexión soportados (variables de entorno):
-  1. Vía Proxmox LXC (por defecto actual):
-       PVE_SSH="root@192.168.31.253"  N8N_LXC_ID="100"  N8N_CONTAINER="n8n"
-  2. Directo al nuevo servidor n8n por SSH (cuando reemplaces el servidor actual):
-       N8N_DIRECT_SSH="usuario@ip-nuevo-server"  N8N_CONTAINER="n8n"
+Modos de conexión soportados:
+  1. Directamente DENTRO del servidor donde corre n8n (--local o N8N_LOCAL=1):
+       python3 sync-n8n-backup.py --local --push
+     (Si n8n corre sin Docker en systemd/npm, añade N8N_USE_DOCKER=0).
+  2. Desde tu Mac hacia Proxmox LXC (por defecto actual):
+       python3 sync-n8n-backup.py --push
+  3. Desde tu Mac hacia el nuevo servidor n8n por SSH:
+       N8N_DIRECT_SSH="usuario@ip-nuevo-server" python3 sync-n8n-backup.py --push
 
 Uso:
   python3 sync-n8n-backup.py           # Exporta, limpia secretos y muestra cambios
@@ -95,17 +98,21 @@ def assert_no_secrets(text: str, filepath: str):
         raise RuntimeError(f"ALERTA: Clave privada PEM detectada en {filepath}")
 
 
-def fetch_workflows_json() -> list:
+def fetch_workflows_json(local_mode: bool = False) -> list:
     direct_ssh = os.environ.get("N8N_DIRECT_SSH", "").strip()
     container = os.environ.get("N8N_CONTAINER", "n8n").strip()
     pve_ssh = os.environ.get("PVE_SSH", "root@192.168.31.253").strip()
     lxc_id = os.environ.get("N8N_LXC_ID", "100").strip()
+    use_docker = os.environ.get("N8N_USE_DOCKER", "1").strip() != "0"
 
-    if direct_ssh:
-        cmd = [
-            "ssh", "-o", "BatchMode=yes", direct_ssh,
-            f"docker exec {container} n8n export:workflow --all"
-        ]
+    if local_mode or os.environ.get("N8N_LOCAL", "") == "1":
+        if use_docker:
+            cmd = ["docker", "exec", container, "n8n", "export:workflow", "--all"]
+        else:
+            cmd = ["n8n", "export:workflow", "--all"]
+    elif direct_ssh:
+        remote_exec = f"docker exec {container} n8n export:workflow --all" if use_docker else "n8n export:workflow --all"
+        cmd = ["ssh", "-o", "BatchMode=yes", direct_ssh, remote_exec]
     else:
         cmd = [
             "ssh", "-o", "BatchMode=yes", pve_ssh,
@@ -153,11 +160,13 @@ def fetch_proxmox_scripts():
 
 def main():
     parser = argparse.ArgumentParser(description="Backup sanitizado de workflows n8n a GitHub")
+    parser.add_argument("--local", action="store_true", help="Ejecutar exportación directamente en el servidor local donde corre n8n")
+    parser.add_argument("--skip-pve-scripts", action="store_true", help="No descargar scripts de Proxmox por SCP")
     parser.add_argument("--push", action="store_true", help="Hacer git add, commit y push si hay cambios")
     args = parser.parse_args()
 
     os.makedirs(WORKFLOWS_DIR, exist_ok=True)
-    workflows = fetch_workflows_json()
+    workflows = fetch_workflows_json(local_mode=args.local)
 
     # Limpiar archivos antiguos de workflows eliminados en n8n
     for old_f in glob.glob(os.path.join(WORKFLOWS_DIR, "*.json")):
@@ -176,7 +185,7 @@ def main():
             f.write(serialized)
         saved_files.append((wf_id, wf_name, fname))
 
-    scripts = fetch_proxmox_scripts()
+    scripts = [] if (args.skip_pve_scripts or args.local) else fetch_proxmox_scripts()
 
     print(f"Exportados y sanitizados {len(saved_files)} workflows:")
     for wid, wname, fname in saved_files:
