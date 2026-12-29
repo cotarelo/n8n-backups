@@ -10,12 +10,14 @@ Repositorio privado de respaldo, control de versiones y migración de los workfl
 ├── workflows/                                # Un archivo .json individual por cada workflow de n8n
 │   ├── i1fqbCm88c8hKwNr__proxmox-ops-hybrid-ai-triage-hitl.json
 │   ├── pveSecAuditFlow1__proxmox-security-logs-cve-audit-ollama-telegram.json
-│   └── pveSecPatchBot1__proxmox-telegram-patch-button-worker.json
+│   ├── pveSecPatchBot1__proxmox-telegram-patch-button-worker.json
+│   └── qBHyASv02eVnEAY8__proxmox-host-temperature-monitor-every-3-days-rotating.json
 └── proxmox-scripts/                          # Scripts instalados en /usr/local/sbin/ del host Proxmox
     ├── pve-n8n-readonly-dispatch.sh
     ├── pve-ops-events-collect.py
     ├── pve-security-collect.py
-    └── pve-security-patch.py
+    ├── pve-security-patch.py
+    └── pve-temp-collect.sh
 ```
 
 ---
@@ -83,17 +85,17 @@ docker exec n8n n8n list:workflow
 
 ### Paso 4 — (Solo si también reinstalas Proxmox) Restaurar los scripts en Proxmox
 
-Si el nodo Proxmox (`192.168.31.253`) sigue siendo el mismo, **no necesitas tocar nada en Proxmox** (los scripts `/usr/local/sbin/pve-*` y las claves SSH en `/etc/pve-audit/` ya están allí).  
+Si el nodo Proxmox (`192.168.31.250`) sigue siendo el mismo, **no necesitas tocar nada en Proxmox** (los scripts `/usr/local/sbin/pve-*` y las claves SSH en `/etc/pve-audit/` ya están allí).  
 Si algún día reinstalas Proxmox desde cero:
 
 ```bash
-scp proxmox-scripts/pve-* root@192.168.31.253:/usr/local/sbin/
-ssh root@192.168.31.253 "chmod 0755 /usr/local/sbin/pve-*"
+scp proxmox-scripts/pve-* root@192.168.31.250:/usr/local/sbin/
+ssh root@192.168.31.250 "chmod 0755 /usr/local/sbin/pve-*"
 ```
 
 Y genera las 2 claves SSH restringidas en `/root/.ssh/authorized_keys` de Proxmox:
 - Clave de auditoría de solo lectura forzada a:
-  `command="/usr/local/sbin/pve-security-collect.py",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty <PUBKEY_AUDIT>`
+  `command="/usr/local/sbin/pve-n8n-readonly-dispatch.sh",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty <PUBKEY_AUDIT>`
 - Clave de parcheo de invitados (excluye `pve-host`) forzada a:
   `command="/usr/local/sbin/pve-security-patch.py",no-port-forwarding,no-X11-forwarding,no-agent-forwarding,no-pty <PUBKEY_PATCH>`
 
@@ -102,17 +104,19 @@ Y genera las 2 claves SSH restringidas en `/root/.ssh/authorized_keys` de Proxmo
 Por seguridad, el repositorio nunca almacena claves privadas ni tokens (`__REDACTED__`). En la interfaz web del nuevo n8n crea o vincula estas 3 credenciales:
 
 1. **`Proxmox SSH Read-Only Audit`** (tipo *SSH Private Key*):
-   - **Host:** `192.168.31.253` | **Port:** `22` | **Username:** `root`
+   - **Host:** `192.168.31.250` | **Port:** `22` | **Username:** `root`
    - **Private Key:** contenido de `/etc/pve-audit/n8n_audit_ed25519` en `pve`.
 2. **`Proxmox SSH Security Patcher (Guests Only)`** (tipo *SSH Private Key*):
-   - **Host:** `192.168.31.253` | **Port:** `22` | **Username:** `root`
+   - **Host:** `192.168.31.250` | **Port:** `22` | **Username:** `root`
    - **Private Key:** contenido de `/etc/pve-audit/n8n_patch_ed25519` en `pve`.
 3. **`Ollama Local Bearer (LXC 101)`** (tipo *Header Auth*):
    - **Name:** `Authorization`
    - **Value:** `Bearer <token_configurado_en_/etc/caddy/Caddyfile_de_LXC_101>`
 4. **Token del Bot de Telegram (`telegram_bot_token`):**
    - Abre **`Proxmox Security, Logs & CVE Audit (Ollama + Telegram)`** → nodo **`1. Ajustes (Telegram & Modelo)`** → reemplaza `__REDACTED__` por el token de tu bot de `@BotFather` y guarda.
+   - Abre **`Proxmox & Ops Hybrid AI Triage (HITL)`** → nodo **`1. Ajustes (Telegram & Modelo)`** → reemplaza `__REDACTED__` por el mismo token y guarda.
    - Abre **`Proxmox Telegram Patch Button Worker`** → nodo **`1. Ajustes Bot Telegram`** → reemplaza `__REDACTED__` por el mismo token y guarda.
+   - Abre **`Proxmox Host Temperature Monitor (Every 3 Days - Rotating)`** → nodo **`Config & Thresholds`** → reemplaza `__REDACTED__` por el mismo token y guarda.
 
 ### Paso 6 — Apagar el n8n antiguo y publicar los workflows en el nuevo
 
@@ -123,6 +127,8 @@ Finalmente, activa/publica los workflows desde el botón **Publish / Active** ar
 ```bash
 docker exec n8n n8n publish:workflow --id=pveSecAuditFlow1
 docker exec n8n n8n publish:workflow --id=pveSecPatchBot1
+docker exec n8n n8n publish:workflow --id=i1fqbCm88c8hKwNr
+docker exec n8n n8n publish:workflow --id=qBHyASv02eVnEAY8
 ```
 
 ---
@@ -174,7 +180,7 @@ python3 /opt/n8n-backups/sync-n8n-backup.py --local --push
 N8N_USE_DOCKER=0 python3 /opt/n8n-backups/sync-n8n-backup.py --local --push
 ```
 
-*(Si desde el nuevo servidor también tienes acceso SSH a Proxmox y quieres respaldar además `/usr/local/sbin/pve-*`, añade `PVE_SSH="root@192.168.31.253"` y quita `--skip-pve-scripts` o ejecuta sin `--local` apuntando por SSH).*
+*(Si desde el nuevo servidor también tienes acceso SSH a Proxmox y quieres respaldar además `/usr/local/sbin/pve-*`, añade `PVE_SSH="root@192.168.31.250"` y quita `--skip-pve-scripts` o ejecuta sin `--local` apuntando por SSH).*
 
 #### 5. Programar el backup automático diario en `crontab` (ej. cada madrugada a las 03:30)
 

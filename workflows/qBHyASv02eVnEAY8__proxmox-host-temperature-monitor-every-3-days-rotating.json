@@ -1,0 +1,442 @@
+{
+  "id": "qBHyASv02eVnEAY8",
+  "name": "Proxmox Host Temperature Monitor (Every 3 Days - Rotating)",
+  "description": null,
+  "active": true,
+  "activeVersionId": "f82876e6-1e79-4c77-b2c4-62df891ff996",
+  "createdAt": "2026-12-28T23:24:19.646Z",
+  "updatedAt": "2026-12-29T00:32:44.983Z",
+  "isArchived": false,
+  "versionId": "f82876e6-1e79-4c77-b2c4-62df891ff996",
+  "versionCounter": 6,
+  "sourceWorkflowId": null,
+  "triggerCount": 1,
+  "nodes": [
+    {
+      "id": "e1a2b3c4-0001-4000-8000-000000000001",
+      "name": "Setup & Configuration Guide",
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        -240,
+        -240
+      ],
+      "parameters": {
+        "content": "## Proxmox Temperature Monitor\n**Host:** `192.168.31.250` (`root@pve.lan`)\n**Bot:** Security audit n8n (`@n8n_pveSecAuditFlow1_bot`)\n**Timezone:** `Europe/Madrid`\n\n### Pre-Configured Settings (Read-Only Security Model)\n- **Telegram Bot & Chat ID**: Configured for `@n8n_pveSecAuditFlow1_bot` (Chat ID `1021585087`) via direct Bot API (`HTTP Request`), matching your other workflows.\n- **SSH Credential**: Linked to `Proxmox SSH Read-Only Audit` (`pveSshAuditCred1`), executing only `/usr/local/sbin/pve-temp-collect.sh`.\n  - Make sure `/usr/local/sbin/pve-temp-collect.sh` is installed (`chmod 755`) and whitelisted in your Proxmox SSH forced-command wrapper.\n\n### Schedule Behavior\nRuns **once every 3 days**, rotating through fixed slots (Europe/Madrid):\n- Cycle 0: **08:00** (Morning)\n- Cycle 1: **14:00** (Afternoon)\n- Cycle 2: **20:00** (Evening)\n\nOnly sends a Telegram notification when a **Warning**, **Critical**, or **SSH/Sensor Error** occurs.\n\n### Testing\nClick **Test workflow** (Manual Trigger) anytime. To verify Telegram delivery while temps are normal, temporarily set `forceAlert` to `true` in **Manual Test Metadata**.",
+        "height": 520,
+        "width": 460,
+        "color": 4
+      }
+    },
+    {
+      "id": "e1a2b3c4-0002-4000-8000-000000000002",
+      "name": "Schedule Trigger (08:00, 14:00, 20:00)",
+      "type": "n8n-nodes-base.scheduleTrigger",
+      "typeVersion": 1.2,
+      "position": [
+        280,
+        120
+      ],
+      "parameters": {
+        "rule": {
+          "interval": [
+            {
+              "field": "cronExpression",
+              "expression": "0 8,14,20 * * *"
+            }
+          ]
+        }
+      }
+    },
+    {
+      "id": "e1a2b3c4-0003-4000-8000-000000000003",
+      "name": "3-Day Rotating Slot Gate",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        520,
+        120
+      ],
+      "parameters": {
+        "jsCode": "// Exact 3-day cadence rotating across 3 fixed time-of-day slots:\n// Cycle 0 -> 08:00 (Morning)\n// Cycle 1 -> 14:00 (Afternoon)\n// Cycle 2 -> 20:00 (Evening)\n// Uses workflow-timezone calendar day numbers so it never drifts across 28/30/31-day months or DST.\nconst SLOTS = [\n  { hour: 8,  label: 'Morning (08:00)' },\n  { hour: 14, label: 'Afternoon (14:00)' },\n  { hour: 20, label: 'Evening (20:00)' },\n];\n\nconst utcDayNumber = Math.floor(Date.UTC($now.year, $now.month - 1, $now.day) / 86400000);\n\n// Run only every 3rd calendar day\nif (utcDayNumber % 3 !== 0) {\n  return [];\n}\n\nconst cycleIndex = Math.floor(utcDayNumber / 3);\nconst slotIdx = ((cycleIndex % SLOTS.length) + SLOTS.length) % SLOTS.length;\nconst expectedSlot = SLOTS[slotIdx];\n\n// Run only during the slot assigned to this 3-day cycle\nif ($now.hour !== expectedSlot.hour) {\n  return [];\n}\n\nreturn [\n  {\n    json: {\n      triggerSource: 'schedule',\n      slotLabel: expectedSlot.label,\n      checkedAt: $now.toFormat('yyyy-LL-dd HH:mm:ss ZZZZ'),\n      forceAlert: false,\n    },\n  },\n];"
+      }
+    },
+    {
+      "id": "e1a2b3c4-0004-4000-8000-000000000004",
+      "name": "Test Check Now (Manual)",
+      "type": "n8n-nodes-base.manualTrigger",
+      "typeVersion": 1,
+      "position": [
+        280,
+        340
+      ],
+      "parameters": {}
+    },
+    {
+      "id": "e1a2b3c4-0005-4000-8000-000000000005",
+      "name": "Manual Test Metadata",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        520,
+        340
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "manual-1",
+              "name": "triggerSource",
+              "value": "manual",
+              "type": "string"
+            },
+            {
+              "id": "manual-2",
+              "name": "slotLabel",
+              "value": "Manual Test",
+              "type": "string"
+            },
+            {
+              "id": "manual-3",
+              "name": "checkedAt",
+              "value": "={{ $now.toFormat('yyyy-LL-dd HH:mm:ss ZZZZ') }}",
+              "type": "string"
+            },
+            {
+              "id": "manual-4",
+              "name": "forceAlert",
+              "value": false,
+              "type": "boolean"
+            }
+          ]
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "e1a2b3c4-0006-4000-8000-000000000006",
+      "name": "Config & Thresholds",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.4,
+      "position": [
+        780,
+        220
+      ],
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "cfg-host",
+              "name": "proxmoxHost",
+              "value": "192.168.31.250 (pve.lan)",
+              "type": "string"
+            },
+            {
+              "id": "cfg-bottoken",
+              "name": "telegram_bot_token",
+              "value": "__REDACTED__",
+              "type": "string"
+            },
+            {
+              "id": "cfg-chatid",
+              "name": "telegram_chat_id",
+              "value": "1021585087",
+              "type": "string"
+            },
+            {
+              "id": "cfg-cpu-warn",
+              "name": "cpuWarnC",
+              "value": 75,
+              "type": "number"
+            },
+            {
+              "id": "cfg-cpu-crit",
+              "name": "cpuCritC",
+              "value": 85,
+              "type": "number"
+            },
+            {
+              "id": "cfg-disk-warn",
+              "name": "diskWarnC",
+              "value": 50,
+              "type": "number"
+            },
+            {
+              "id": "cfg-disk-crit",
+              "name": "diskCritC",
+              "value": 60,
+              "type": "number"
+            },
+            {
+              "id": "cfg-other-warn",
+              "name": "otherWarnC",
+              "value": 70,
+              "type": "number"
+            },
+            {
+              "id": "cfg-other-crit",
+              "name": "otherCritC",
+              "value": 80,
+              "type": "number"
+            },
+            {
+              "id": "cfg-ssh-err",
+              "name": "alertOnSshError",
+              "value": true,
+              "type": "boolean"
+            }
+          ]
+        },
+        "includeOtherFields": true,
+        "options": {}
+      }
+    },
+    {
+      "id": "e1a2b3c4-0007-4000-8000-000000000007",
+      "name": "Collect Proxmox Temperatures (SSH)",
+      "type": "n8n-nodes-base.ssh",
+      "typeVersion": 1,
+      "onError": "continueErrorOutput",
+      "position": [
+        1040,
+        220
+      ],
+      "parameters": {
+        "authentication": "privateKey",
+        "resource": "command",
+        "operation": "execute",
+        "command": "/usr/local/sbin/pve-temp-collect.sh",
+        "cwd": "/"
+      },
+      "credentials": {
+        "sshPrivateKey": {
+          "id": "pveSshAuditCred1",
+          "name": "Proxmox SSH Read-Only Audit"
+        }
+      }
+    },
+    {
+      "id": "e1a2b3c4-0008-4000-8000-000000000008",
+      "name": "Parse & Evaluate Temperatures",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1300,
+        220
+      ],
+      "parameters": {
+        "jsCode": "const cfg = $('Config & Thresholds').first().json;\nconst sshOut = $input.first().json;\n\nfunction escHtml(str) {\n  return String(str ?? '')\n    .replace(/&/g, '&amp;')\n    .replace(/</g, '&lt;')\n    .replace(/>/g, '&gt;');\n}\n\nfunction getSection(text, startMarker, endMarker) {\n  const sIdx = text.indexOf(startMarker);\n  if (sIdx === -1) return '';\n  const from = sIdx + startMarker.length;\n  const eIdx = endMarker ? text.indexOf(endMarker, from) : -1;\n  return (eIdx === -1 ? text.slice(from) : text.slice(from, eIdx)).trim();\n}\n\nfunction classifySensor(reading) {\n  if (reading.category) return reading.category;\n  const text = `${reading.chip} ${reading.label}`.toLowerCase();\n  if (/(nvme|drivetemp|\\/dev\\/|sata|hdd|ssd)/.test(text)) {\n    return 'disk';\n  }\n  if (/(coretemp|k10temp|zenpower|cpu|package|tctl|tdie|tccd|x86_pkg_temp|core\\s*\\d+|ccd\\d+)/.test(text)) {\n    return 'cpu';\n  }\n  return 'other';\n}\n\nconst thresholds = {\n  cpu:   { warn: Number(cfg.cpuWarnC ?? 75),   crit: Number(cfg.cpuCritC ?? 85) },\n  disk:  { warn: Number(cfg.diskWarnC ?? 50),  crit: Number(cfg.diskCritC ?? 60) },\n  other: { warn: Number(cfg.otherWarnC ?? 70), crit: Number(cfg.otherCritC ?? 80) },\n};\n\nconst hostDisplay = cfg.proxmoxHost || '192.168.31.250 (pve.lan)';\nconst slotLabel = cfg.slotLabel || 'Scheduled Check';\nconst checkedAt = cfg.checkedAt || $now.toFormat('yyyy-LL-dd HH:mm:ss ZZZZ');\nconst forceAlert = Boolean(cfg.forceAlert);\nconst alertOnSshError = cfg.alertOnSshError !== false;\nconst botToken = String(cfg.telegram_bot_token || '').trim();\nconst chatId = String(cfg.telegram_chat_id || '').trim();\n\n// 1. Handle SSH connection or execution failure\nconst sshError = sshOut.error\n  ? (typeof sshOut.error === 'string' ? sshOut.error : (sshOut.error.message || JSON.stringify(sshOut.error)))\n  : (typeof sshOut.code === 'number' && sshOut.code !== 0\n      ? `Exit code ${sshOut.code}: ${sshOut.stderr || sshOut.stdout || 'Unknown SSH error'}`\n      : null);\n\nif (sshError || typeof sshOut.stdout !== 'string' || !sshOut.stdout.includes('===META===')) {\n  const reason = sshError || (typeof sshOut.stdout !== 'string'\n    ? 'SSH connection/execution failed (check host IP/reachability, SSH key, and forced-command whitelist in n8n execution logs).'\n    : `Unexpected output from SSH host: ${String(sshOut.stdout || sshOut.stderr || '').slice(0, 400)}`);\n  const msg = [\n    `⚠️ <b>PROXMOX TEMPERATURE CHECK FAILED</b>`,\n    ``,\n    `<b>Host:</b> <code>${escHtml(hostDisplay)}</code>`,\n    `<b>Slot:</b> ${escHtml(slotLabel)}`,\n    `<b>Time:</b> ${escHtml(checkedAt)}`,\n    ``,\n    `<b>Error:</b>`,\n    `<pre>${escHtml(reason.slice(0, 800))}</pre>`,\n    ``,\n    `Please verify SSH connectivity and allowed commands on <code>192.168.31.250</code>.`,\n  ].join('\\n');\n\n  return [\n    {\n      json: {\n        overallStatus: 'ERROR',\n        shouldAlert: Boolean(botToken && chatId) && (alertOnSshError || forceAlert),\n        bot_token: botToken,\n        chat_id: chatId,\n        html_text: msg,\n        error: reason,\n        readings: [],\n      },\n    },\n  ];\n}\n\nconst stdout = sshOut.stdout;\n\n// 2. Parse metadata\nconst metaRaw = getSection(stdout, '===META===', '===SENSORS_JSON===');\nconst meta = {};\nfor (const line of metaRaw.split(/\\r?\\n/)) {\n  const eq = line.indexOf('=');\n  if (eq > 0) {\n    meta[line.slice(0, eq).trim()] = line.slice(eq + 1).trim();\n  }\n}\n\n// 3. Parse sensor readings (sensors -j -> fallback hwmon -> fallback thermal_zone)\nconst readings = [];\n\nconst sensorsJsonRaw = getSection(stdout, '===SENSORS_JSON===', '===HWMON===');\nif (sensorsJsonRaw) {\n  try {\n    const parsed = JSON.parse(sensorsJsonRaw);\n    for (const [chipName, chipData] of Object.entries(parsed)) {\n      if (!chipData || typeof chipData !== 'object') continue;\n      for (const [featureName, featureData] of Object.entries(chipData)) {\n        if (featureName === 'Adapter' || !featureData || typeof featureData !== 'object') continue;\n        for (const [key, val] of Object.entries(featureData)) {\n          if (/^temp\\d+_input$/.test(key) && typeof val === 'number' && Number.isFinite(val)) {\n            if (val > 0 && val < 140) {\n              readings.push({\n                source: 'sensors',\n                chip: chipName,\n                label: featureName,\n                tempC: Number(val.toFixed(1)),\n              });\n            }\n          }\n        }\n      }\n    }\n  } catch (_) {\n    // Fallback to hwmon / thermal_zone below\n  }\n}\n\nif (readings.length === 0) {\n  const hwmonRaw = getSection(stdout, '===HWMON===', '===THERMAL===');\n  for (const line of hwmonRaw.split(/\\r?\\n/)) {\n    const parts = line.split('|');\n    if (parts.length !== 3) continue;\n    const raw = Number(parts[2]);\n    if (!Number.isFinite(raw)) continue;\n    const tempC = raw > 1000 ? raw / 1000 : raw;\n    if (tempC > 0 && tempC < 140) {\n      readings.push({\n        source: 'hwmon',\n        chip: parts[0].trim(),\n        label: parts[1].trim(),\n        tempC: Number(tempC.toFixed(1)),\n      });\n    }\n  }\n}\n\nif (readings.length === 0) {\n  const thermalRaw = getSection(stdout, '===THERMAL===', '===DISKS===');\n  for (const line of thermalRaw.split(/\\r?\\n/)) {\n    const parts = line.split('|');\n    if (parts.length !== 2) continue;\n    const raw = Number(parts[1]);\n    if (!Number.isFinite(raw)) continue;\n    const tempC = raw > 1000 ? raw / 1000 : raw;\n    if (tempC > 0 && tempC < 140) {\n      readings.push({\n        source: 'thermal_zone',\n        chip: 'thermal',\n        label: parts[0].trim(),\n        tempC: Number(tempC.toFixed(1)),\n      });\n    }\n  }\n}\n\n// 4. Add SMART disk temperatures\nconst disksRaw = getSection(stdout, '===DISKS===', '===END===');\nfor (const line of disksRaw.split(/\\r?\\n/)) {\n  const parts = line.split('|');\n  if (parts.length !== 2) continue;\n  const tempC = Number(parts[1]);\n  if (Number.isFinite(tempC) && tempC > 0 && tempC < 120) {\n    readings.push({\n      source: 'smartctl',\n      chip: 'SMART Disk',\n      label: parts[0].trim(),\n      category: 'disk',\n      tempC: Number(tempC.toFixed(1)),\n    });\n  }\n}\n\n// 5. Handle case where zero sensors were detected\nif (readings.length === 0) {\n  const msg = [\n    `⚠️ <b>PROXMOX TEMPERATURE SENSORS NOT FOUND</b>`,\n    ``,\n    `<b>Host:</b> <code>${escHtml(meta.HOSTNAME || hostDisplay)}</code> (<code>192.168.31.250</code>)`,\n    `<b>Slot:</b> ${escHtml(slotLabel)}`,\n    `<b>Time:</b> ${escHtml(checkedAt)}`,\n    ``,\n    `Connected via SSH, but no readable temperature sensors were found via <code>sensors</code>, <code>/sys/class/hwmon</code>, <code>/sys/class/thermal</code>, or <code>smartctl</code>.`,\n    `Tip: Run <code>apt install lm-sensors && sensors-detect --auto</code> on the Proxmox host.`,\n  ].join('\\n');\n\n  return [\n    {\n      json: {\n        overallStatus: 'ERROR',\n        shouldAlert: Boolean(botToken && chatId) && (alertOnSshError || forceAlert),\n        bot_token: botToken,\n        chat_id: chatId,\n        html_text: msg,\n        readings: [],\n      },\n    },\n  ];\n}\n\n// 6. Evaluate each sensor against thresholds\nconst evaluated = readings.map((r) => {\n  const category = classifySensor(r);\n  const th = thresholds[category];\n  let status = 'OK';\n  if (r.tempC >= th.crit) status = 'CRITICAL';\n  else if (r.tempC >= th.warn) status = 'WARNING';\n  return {\n    ...r,\n    category,\n    warnC: th.warn,\n    critC: th.crit,\n    status,\n  };\n});\n\n// Sort hottest first\nevaluated.sort((a, b) => b.tempC - a.tempC);\n\nconst critList = evaluated.filter((r) => r.status === 'CRITICAL');\nconst warnList = evaluated.filter((r) => r.status === 'WARNING');\nconst alertList = [...critList, ...warnList];\n\nlet overallStatus = 'OK';\nif (critList.length > 0) overallStatus = 'CRITICAL';\nelse if (warnList.length > 0) overallStatus = 'WARNING';\n\nconst shouldAlert = Boolean(botToken && chatId) && (overallStatus !== 'OK' || forceAlert);\nconst maxReading = evaluated[0];\n\nconst headerMap = {\n  CRITICAL: '🔴 <b>CRITICAL TEMPERATURE ALERT — Proxmox Host</b>',\n  WARNING:  '🟠 <b>HIGH TEMPERATURE WARNING — Proxmox Host</b>',\n  OK:       '✅ <b>Proxmox Temperature Check — All Safe (Test)</b>',\n};\n\nconst iconMap = { CRITICAL: '🔴', WARNING: '🟠', OK: '🟢' };\n\nconst lines = [\n  headerMap[overallStatus],\n  ``,\n  `<b>Host:</b> <code>${escHtml(meta.HOSTNAME || 'pve.lan')}</code> (<code>192.168.31.250</code>)`,\n  `<b>Slot:</b> ${escHtml(slotLabel)}`,\n  `<b>Time:</b> ${escHtml(checkedAt)}`,\n  meta.LOAD ? `<b>Load:</b> <code>${escHtml(meta.LOAD)}</code>` : null,\n  meta.UPTIME ? `<b>Uptime:</b> ${escHtml(meta.UPTIME)}` : null,\n  `<b>Peak Temp:</b> <b>${maxReading.tempC.toFixed(1)}°C</b> (${escHtml(maxReading.chip)} / ${escHtml(maxReading.label)})`,\n].filter((l) => l !== null);\n\nif (alertList.length > 0) {\n  lines.push('', `<b>⚠️ Sensors Exceeding Safe Thresholds (${alertList.length}):</b>`);\n  for (const r of alertList) {\n    const limit = r.status === 'CRITICAL' ? `crit ≥${r.critC}°C` : `warn ≥${r.warnC}°C`;\n    lines.push(\n      `${iconMap[r.status]} <b>${r.tempC.toFixed(1)}°C</b> — ${escHtml(r.chip)} / ${escHtml(r.label)} <i>[${r.category.toUpperCase()}, ${limit}]</i>`\n    );\n  }\n}\n\nconst MAX_SUMMARY = 15;\nconst summarySlice = evaluated.slice(0, MAX_SUMMARY);\nlines.push('', `<b>🌡️ Sensor Readings (hottest ${summarySlice.length} of ${evaluated.length}):</b>`);\nfor (const r of summarySlice) {\n  lines.push(\n    `${iconMap[r.status]} <code>${r.tempC.toFixed(1).padStart(5, ' ')}°C</code> | ${escHtml(r.chip)} — ${escHtml(r.label)}`\n  );\n}\nif (evaluated.length > MAX_SUMMARY) {\n  lines.push(`<i>…and ${evaluated.length - MAX_SUMMARY} cooler sensors omitted.</i>`);\n}\n\nlines.push(\n  '',\n  `<i>Thresholds — CPU: ${thresholds.cpu.warn}/${thresholds.cpu.crit}°C | Disk: ${thresholds.disk.warn}/${thresholds.disk.crit}°C | Other: ${thresholds.other.warn}/${thresholds.other.crit}°C</i>`\n);\n\nreturn [\n  {\n    json: {\n      overallStatus,\n      shouldAlert,\n      host: meta.HOSTNAME || hostDisplay,\n      checkedAt,\n      slotLabel,\n      peakTempC: maxReading.tempC,\n      peakSensor: `${maxReading.chip} / ${maxReading.label}`,\n      warningCount: warnList.length,\n      criticalCount: critList.length,\n      sensorCount: evaluated.length,\n      bot_token: botToken,\n      chat_id: chatId,\n      html_text: lines.join('\\n'),\n      readings: evaluated,\n    },\n  },\n];"
+      }
+    },
+    {
+      "id": "e1a2b3c4-0009-4000-8000-000000000009",
+      "name": "Threshold Exceeded or Error?",
+      "type": "n8n-nodes-base.if",
+      "typeVersion": 2.2,
+      "position": [
+        1560,
+        220
+      ],
+      "parameters": {
+        "conditions": {
+          "options": {
+            "caseSensitive": true,
+            "leftValue": "",
+            "typeValidation": "strict",
+            "version": 2
+          },
+          "conditions": [
+            {
+              "id": "cond-should-alert",
+              "leftValue": "={{ $json.shouldAlert }}",
+              "rightValue": true,
+              "operator": {
+                "type": "boolean",
+                "operation": "true",
+                "singleValue": true
+              }
+            }
+          ],
+          "combinator": "and"
+        },
+        "options": {}
+      }
+    },
+    {
+      "id": "e1a2b3c4-0010-4000-8000-000000000010",
+      "name": "Send Telegram Alert (Security audit n8n)",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.2,
+      "position": [
+        1840,
+        120
+      ],
+      "parameters": {
+        "method": "POST",
+        "url": "=https://api.telegram.org/bot{{ $json.bot_token }}/sendMessage",
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify({ chat_id: $json.chat_id, text: $json.html_text, parse_mode: 'HTML', disable_web_page_preview: true }) }}",
+        "options": {
+          "timeout": 20000
+        }
+      }
+    },
+    {
+      "id": "e1a2b3c4-0011-4000-8000-000000000011",
+      "name": "All Temperatures Safe (No Alert)",
+      "type": "n8n-nodes-base.noOp",
+      "typeVersion": 1,
+      "position": [
+        1840,
+        340
+      ],
+      "parameters": {}
+    }
+  ],
+  "connections": {
+    "Schedule Trigger (08:00, 14:00, 20:00)": {
+      "main": [
+        [
+          {
+            "node": "3-Day Rotating Slot Gate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "3-Day Rotating Slot Gate": {
+      "main": [
+        [
+          {
+            "node": "Config & Thresholds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Test Check Now (Manual)": {
+      "main": [
+        [
+          {
+            "node": "Manual Test Metadata",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Manual Test Metadata": {
+      "main": [
+        [
+          {
+            "node": "Config & Thresholds",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Config & Thresholds": {
+      "main": [
+        [
+          {
+            "node": "Collect Proxmox Temperatures (SSH)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Collect Proxmox Temperatures (SSH)": {
+      "main": [
+        [
+          {
+            "node": "Parse & Evaluate Temperatures",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Parse & Evaluate Temperatures",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Parse & Evaluate Temperatures": {
+      "main": [
+        [
+          {
+            "node": "Threshold Exceeded or Error?",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Threshold Exceeded or Error?": {
+      "main": [
+        [
+          {
+            "node": "Send Telegram Alert (Security audit n8n)",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "All Temperatures Safe (No Alert)",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "nodeGroups": [],
+  "settings": {
+    "saveManualExecutions": true,
+    "timezone": "Europe/Madrid",
+    "executionOrder": "v1",
+    "availableInMCP": true
+  },
+  "staticData": {
+    "node:Schedule Trigger (08:00, 14:00, 20:00)": {
+      "recurrenceRules": [
+        null
+      ],
+      "recurrenceRuleSignatures": [
+        null
+      ]
+    }
+  },
+  "pinData": null,
+  "meta": null,
+  "tags": [],
+  "shared": [
+    {
+      "role": "workflow:owner",
+      "workflowId": "qBHyASv02eVnEAY8",
+      "projectId": "0DN1OMQINAB8sqfs",
+      "project": {
+        "id": "0DN1OMQINAB8sqfs",
+        "name": "Jorge Peña <cotarelo2@hotmail.com>",
+        "type": "personal",
+        "icon": null,
+        "description": null,
+        "customTelemetryTags": [],
+        "creatorId": "96c57703-ac60-4580-a64c-2f764ec24334",
+        "createdAt": "2026-11-11T19:55:18.060Z",
+        "updatedAt": "2026-11-11T20:08:37.309Z"
+      },
+      "createdAt": "2026-12-28T23:24:19.652Z",
+      "updatedAt": "2026-12-28T23:24:19.652Z"
+    }
+  ],
+  "parentFolder": null
+}

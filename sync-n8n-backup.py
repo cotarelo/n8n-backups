@@ -101,7 +101,7 @@ def assert_no_secrets(text: str, filepath: str):
 def fetch_workflows_json(local_mode: bool = False) -> list:
     direct_ssh = os.environ.get("N8N_DIRECT_SSH", "").strip()
     container = os.environ.get("N8N_CONTAINER", "n8n").strip()
-    pve_ssh = os.environ.get("PVE_SSH", "root@192.168.31.253").strip()
+    pve_ssh = os.environ.get("PVE_SSH", "root@192.168.31.250").strip()
     lxc_id = os.environ.get("N8N_LXC_ID", "100").strip()
     use_docker = os.environ.get("N8N_USE_DOCKER", "1").strip() != "0"
 
@@ -133,7 +133,7 @@ def fetch_workflows_json(local_mode: bool = False) -> list:
 def fetch_proxmox_scripts():
     if os.environ.get("SKIP_PVE_SCRIPTS", "") == "1":
         return []
-    pve_ssh = os.environ.get("PVE_SSH", "root@192.168.31.253").strip()
+    pve_ssh = os.environ.get("PVE_SSH", "root@192.168.31.250").strip()
     os.makedirs(SCRIPTS_DIR, exist_ok=True)
     r_ls = subprocess.run(
         ["ssh", "-o", "BatchMode=yes", pve_ssh, "ls -1 /usr/local/sbin/pve-* 2>/dev/null || true"],

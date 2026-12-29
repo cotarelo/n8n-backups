@@ -18,6 +18,9 @@ case "$CMD" in
   "/usr/local/sbin/pve-ops-events-collect.py --days 1"|"cd / ; /usr/local/sbin/pve-ops-events-collect.py --days 1")
     exec /usr/local/sbin/pve-ops-events-collect.py --days 1
     ;;
+  "/usr/local/sbin/pve-temp-collect.sh"|"cd / ; /usr/local/sbin/pve-temp-collect.sh")
+    exec /usr/local/sbin/pve-temp-collect.sh
+    ;;
   *)
     echo "ERROR: Command not permitted by n8n read-only SSH policy: $CMD" >&2
     exit 126
